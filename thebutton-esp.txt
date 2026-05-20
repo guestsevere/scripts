@@ -1,0 +1,124 @@
+--!native
+--!optimize 2
+
+local RunService = game:GetService("RunService")
+local Camera = workspace.CurrentCamera
+
+local ITEM_COLORS = {
+    bandage    = Color3.fromRGB(100, 220, 100),
+    adrenaline = Color3.fromRGB(255, 80,  80),
+    sledge     = Color3.fromRGB(220, 180, 50),
+    briefcase  = Color3.fromRGB(180, 100, 255),
+    shield     = Color3.fromRGB(100, 200, 255),
+}
+local DEFAULT_COLOR = Color3.fromRGB(60, 140, 255)
+local BOX_THICKNESS = 1.5
+local TEXT_SIZE     = 13
+local MAX_BOX_SIZE  = 400
+local CACHE_INTERVAL = 0.5 -- fast rescan since items get picked up quickly
+
+local VALID_PARTS = {
+    Part = true, MeshPart = true, UnionOperation = true,
+    CornerWedgePart = true, WedgePart = true, TrussPart = true,
+    SpawnLocation = true,
+}
+
+local items = {}
+
+local function getItemColor(name)
+    return ITEM_COLORS[name:lower()] or DEFAULT_COLOR
+end
+
+local function getDisplayName(obj)
+    if obj.Parent and obj.Parent.ClassName == "Model" then
+        return obj.Parent.Name
+    end
+    return obj.Name
+end
+
+local function rebuildCache()
+    local new = {}
+    local i = 0
+    for _, obj in ipairs(workspace:GetDescendants()) do
+        if VALID_PARTS[obj.ClassName] and obj:FindFirstChild("DropPrompt") then
+            local label = getDisplayName(obj)
+            i = i + 1
+            new[i] = { part = obj, label = label, color = getItemColor(label) }
+        end
+    end
+    items = new
+end
+
+task.spawn(function()
+    rebuildCache()
+    while true do
+        task.wait(CACHE_INTERVAL)
+        task.spawn(rebuildCache)
+    end
+end)
+
+-- Reusable corner buffer
+local pts = {}
+for i = 1, 8 do pts[i] = {0, 0, 0} end
+
+local function fillPts(px, py, pz, hx, hy, hz)
+    pts[1][1]=px+hx pts[1][2]=py+hy pts[1][3]=pz+hz
+    pts[2][1]=px-hx pts[2][2]=py+hy pts[2][3]=pz+hz
+    pts[3][1]=px+hx pts[3][2]=py-hy pts[3][3]=pz+hz
+    pts[4][1]=px-hx pts[4][2]=py-hy pts[4][3]=pz+hz
+    pts[5][1]=px+hx pts[5][2]=py+hy pts[5][3]=pz-hz
+    pts[6][1]=px-hx pts[6][2]=py+hy pts[6][3]=pz-hz
+    pts[7][1]=px+hx pts[7][2]=py-hy pts[7][3]=pz-hz
+    pts[8][1]=px-hx pts[8][2]=py-hy pts[8][3]=pz-hz
+end
+
+local huge = math.huge
+
+local function getPartScreenBox(part)
+    local pos = part.Position
+    local s   = part.Size
+    fillPts(pos.X, pos.Y, pos.Z, s.X*0.5, s.Y*0.5, s.Z*0.5)
+
+    local minX, minY =  huge,  huge
+    local maxX, maxY = -huge, -huge
+    local any = false
+
+    for j = 1, 8 do
+        local p = pts[j]
+        local screen, visible = Camera:WorldToScreenPoint(Vector3.new(p[1], p[2], p[3]))
+        if visible then
+            any = true
+            local sx, sy = screen.X, screen.Y
+            if sx < minX then minX = sx end
+            if sy < minY then minY = sy end
+            if sx > maxX then maxX = sx end
+            if sy > maxY then maxY = sy end
+        end
+    end
+
+    if not any then return nil end
+    local w, h = maxX - minX, maxY - minY
+    if w > MAX_BOX_SIZE or h > MAX_BOX_SIZE then return nil end
+    return Vector2.new(minX, minY), Vector2.new(w, h)
+end
+
+local function drawBox(topLeft, size, color, label)
+    DrawingImmediate.Rectangle(topLeft, size, color, 0.9, BOX_THICKNESS)
+    DrawingImmediate.OutlinedText(
+        Vector2.new(topLeft.X + size.X * 0.5, topLeft.Y - TEXT_SIZE - 2),
+        TEXT_SIZE, color, 1, label, true, "Tamzen"
+    )
+end
+
+RunService.Render:Connect(function()
+    Camera = workspace.CurrentCamera
+    for i = 1, #items do
+        local entry = items[i]
+        local topLeft, size = getPartScreenBox(entry.part)
+        if topLeft then
+            drawBox(topLeft, size, entry.color, entry.label)
+        end
+    end
+end)
+
+send_notification("The Button ESP Loaded!")
